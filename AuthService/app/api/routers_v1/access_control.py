@@ -1,19 +1,16 @@
-import hashlib
+import logging
 import secrets
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.refresh_token import TokensPair
-from app.db import UserRole
 from app.db.deps import get_db
 from app.redis.deps import get_redis, Redis
-from app.api.deps import require_role
 from app.services.security import hash_token, create_access_token, verify_password, calculate_expire
 from app.schemas import (
-    UserRead,
     UserCreate, 
     RefreshTokenCreate, 
     RefreshTokenRequest, 
@@ -25,6 +22,7 @@ from app.schemas import (
 from app.db import crud
 from app.settings import get_settings
 
+logger = logging.getLogger("uvicorn.error.auth")
 router = APIRouter(prefix="/api/v1/auth", tags=["v1", "auth"])
 
 @router.post("/signup", response_model=TokensPair, status_code=status.HTTP_201_CREATED)
@@ -53,7 +51,7 @@ async def signup(
             )
         )
 
-        return TokensPair(
+        tokens = TokensPair(
             access_token=create_access_token(JWTPayload(
                 sub=user.id,
                 role=user.role,
@@ -61,6 +59,8 @@ async def signup(
             )), 
             refresh_token=raw_refresh_token
         )
+        logger.info("User signed up (role=%s)", user.role)
+        return tokens
     else:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -83,6 +83,7 @@ async def signup_admin(
 
     invite_key = f"admin_invite:{temp_link}"
     if not await redis.getdel(invite_key):
+        logger.warning("Admin signup rejected: invalid or expired invite")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The link is invalid or expired.",
@@ -100,7 +101,7 @@ async def signup_admin(
         )
     )
 
-    return TokensPair(
+    tokens = TokensPair(
         access_token=create_access_token(JWTPayload(
                 sub=user.id,
                 role=user.role,
@@ -108,6 +109,8 @@ async def signup_admin(
         )), 
         refresh_token=raw_refresh_token
     )
+    logger.info("Admin signed up")
+    return tokens
 
     
 @router.post("/login", response_model=TokensPair, status_code=status.HTTP_200_OK)
@@ -117,6 +120,7 @@ async def login(
 ) -> TokensPair:
     user = await crud.get_user_by_email(db, login_data.email)
     if not user or not login_data.password or not verify_password(login_data.password.get_secret_value(), user.password_hash):
+        logger.warning("Login rejected: invalid credentials")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 
     raw_refresh_token = secrets.token_urlsafe(64)
@@ -130,7 +134,7 @@ async def login(
         )
     )
 
-    return TokensPair(
+    tokens = TokensPair(
         access_token=create_access_token(JWTPayload(
                 sub=user.id,
                 role=user.role,
@@ -138,6 +142,8 @@ async def login(
         )),
         refresh_token=raw_refresh_token
     )
+    logger.info("Login succeeded (role=%s)", user.role)
+    return tokens
 
 @router.post("/refresh", response_model=TokensPair, status_code=status.HTTP_200_OK)
 async def refresh(
@@ -166,6 +172,7 @@ async def refresh(
         session_tokens = await crud.get_tokens_by_session_id(db, token_db.session_id)
         if any((not token.is_revoked for token in session_tokens)):
             await crud.revoke_all_tokens(db, user.id)
+            logger.warning("All user tokens revoked after revoked refresh token reuse")
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "A compromised session. A re-login is required.")
         else:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "The user is not loged in.")
@@ -182,33 +189,13 @@ async def refresh(
         )
         await crud.revoke_token(db, token_db.id)
         await crud.delete_old_refresh_tokens(db, get_settings().refresh_token_ttl * 3)
-        return TokensPair(
+        tokens = TokensPair(
             access_token=create_access_token(JWTPayload(
                 sub=user.id,
                 role=user.role,
                 exp=calculate_expire()
             )),
             refresh_token=new_raw_refresh_token
-        )    
-
-
-@router.post("/invites/admin", summary="Сгенерировать ссылку для нового админа")
-async def create_admin_invite(
-
-    redis: Redis = Depends(get_redis),
-    jwt_payload: JWTPayload = Depends(require_role(UserRole.ADMIN))
-):
-    # 1. Генерируем случайный одноразовый токен
-    invite_token = secrets.token_urlsafe(32)
-    
-    # 2. Кладём в Redis с временем жизни 24 часа (86400 секунд)
-    # Ключ: admin_invite:<token>, Значение: роль, которую мы дадим
-    await redis.set(
-        name=f"admin_invite:{invite_token}", 
-        value="ADMIN", 
-        ex=86400  # Сгорит через 24 часа
-    )
-    
-    # 3. Отдаем ссылку главному админу, чтобы он отправил её коллеге
-    invite_url = f"/api/v1/auth/signup/{invite_token}"
-    return {"invite_url": invite_url, "expires_in_hours": 24}
+        )
+        logger.info("Access and refresh tokens renewed")
+        return tokens

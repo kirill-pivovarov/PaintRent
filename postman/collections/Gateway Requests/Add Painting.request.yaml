@@ -1,0 +1,19 @@
+$kind: http-request
+url: http://localhost:8000/api/v1/paintings/
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \    \"title\": \"Утро в сосновом ллесу\",\r
+
+    \    \"author\": \"Иван Шишкин\",\r
+
+    \    \"creation_year\": 1889\r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: "{{json_web_token_03gv}}"
+order: 4000

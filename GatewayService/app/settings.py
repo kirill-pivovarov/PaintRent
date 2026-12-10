@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     secret_key: SecretStr
 
+    rec_service_url: str = "localhost:8002"
+    redis_url: str
+
     refresh_token_ttl: timedelta = timedelta(days=30)
     access_token_ttl: timedelta = timedelta(minutes=15)
     access_token_algorithm: str = "HS256"

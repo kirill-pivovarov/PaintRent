@@ -1,0 +1,4 @@
+$kind: http-request
+url: http://localhost:8000/api/v1/paintings/
+method: GET
+order: 5000

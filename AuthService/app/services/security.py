@@ -5,7 +5,6 @@ import hashlib
 import hmac
 
 from app.settings import get_settings
-from app.db import UserRole
 from app.schemas import JWTPayload
 
 password_hash = PasswordHash.recommended()
@@ -32,7 +31,3 @@ def create_access_token(jwt_payload: JWTPayload) -> str:
     to_encode = jwt_payload.model_dump(mode="json")
     encoded_jwt = jwt.encode(to_encode, get_settings().secret_key.get_secret_value(), algorithm=get_settings().access_token_algorithm)
     return encoded_jwt
-
-def decode_token(token: str) -> JWTPayload:
-    """Расшифровывает токен. Если подпись неверна или время вышло — выбросит ошибку."""
-    return JWTPayload(**jwt.decode(token, get_settings().secret_key.get_secret_value(), algorithms=[get_settings().access_token_algorithm]))

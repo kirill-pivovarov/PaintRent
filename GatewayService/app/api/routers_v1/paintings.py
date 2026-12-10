@@ -1,9 +1,13 @@
+import logging
 from typing import List
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
+import grpc
 
+from app.grpc import rec_service_pb2_grpc
+from app.grpc import rec_service_pb2
 from app.api.deps import require_role
 from app.db.deps import get_db
 from app.db.crud import painting_crud
@@ -11,7 +15,9 @@ from app.db.crud.painting import painting_list
 from app.db.model import Painting, UserRole, User
 from app.schemas import JWTPayload
 from app.schemas.painting import PaintingRead, PaintingCreate, PaintingUpdate
+from app.settings import get_settings
 
+logger = logging.getLogger("uvicorn.error.gateway")
 router = APIRouter(prefix="/paintings", tags=["Paintings"])
 
 # ---------- зависимости ----------
@@ -45,6 +51,33 @@ async def get_all_paintings(db: AsyncSession = Depends(get_db)):
     """Получить список картин.
     Если only_available=true, вернет только картины со статусом AVAILABLE."""
     return await painting_list(db, only_available=True)
+
+@router.get("/recomendation/{count}", response_model=List[PaintingRead])
+async def get_recomendation(count: int, db: AsyncSession = Depends(get_db)):
+    ids = [str(painting.id) for painting in await painting_list(db)]
+    async with grpc.aio.insecure_channel(get_settings().rec_service_url) as channel: 
+        
+        stub = rec_service_pb2_grpc.RecommendationServiceStub(channel)
+        
+        try:
+            logger.info("Requesting recommendations (candidates=%d, requested=%d)", len(ids), count)
+            response = await stub.GetRecommendation(
+                rec_service_pb2.RecommendationRequest(
+                    painting_ids=ids,
+                    count=count
+                )
+            )
+
+            recommended_ids = list(response.painting_ids)
+            logger.info("Recommendations received (count=%d)", len(recommended_ids))
+            return [await painting_crud.get_by_id(db, id) for id in recommended_ids]
+            
+        except grpc.RpcError as e:
+            logger.error("Recommendation request failed (grpc_status=%s)", e.code())
+            raise HTTPException(
+                status_code=503, 
+                detail=f"Рекомендательный сервис недоступен: {e.details()}"
+            )
 
 
 # Список своих картин

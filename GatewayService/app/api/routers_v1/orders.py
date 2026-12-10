@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -12,6 +14,7 @@ from app.db.model import User, UserRole, Order, Painting, PaintingStatus, OrderI
 from app.schemas.order import OrderCreate, OrderRead
 from app.schemas import JWTPayload
 
+logger = logging.getLogger("uvicorn.error.gateway")
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
 order_crud = OrderCRUD()
@@ -22,6 +25,7 @@ async def form_order(
     jwt_payload: JWTPayload = Depends(require_role(UserRole.CLIENT))
 ) -> OrderRead:
     order = await order_crud.create_order_from_cart(db, user_id=jwt_payload.sub)
+    logger.info("Order created (order_id=%s, items=%d)", order.id, len(order.items))
     return order
     
 

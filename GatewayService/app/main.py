@@ -8,9 +8,12 @@ from app.api.routers_v1.paintings import router as paintings_router
 from app.api.routers_v1.cart import router as carts_router
 from app.api.routers_v1.media import router as media_router
 from app.api.routers_v1.orders import router as order_router
+from app.api.routers_v1.invite import router as invite_router
+from app.redis.connection import lifespan
 
 # Создаем приложение FastAPI
 app = FastAPI(
+    lifespan=lifespan,
     title="PaintRent API",
     version="1.0.0",
     docs_url="/api/v1/docs",       # Где будет доступен Swagger UI
@@ -37,3 +40,4 @@ app.include_router(paintings_router, prefix="/api/v1")
 app.include_router(carts_router, prefix="/api/v1")
 app.include_router(media_router, prefix="/api/v1")
 app.include_router(order_router, prefix="/api/v1")
+app.include_router(invite_router, prefix="/api/v1")
