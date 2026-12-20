@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.refresh_token import TokensPair
+from app.db.model import UserRole
 from app.db.deps import get_db
 from app.redis.deps import get_redis, Redis
 from app.services.security import hash_token, create_access_token, verify_password, calculate_expire
@@ -24,6 +25,18 @@ from app.settings import get_settings
 
 logger = logging.getLogger("uvicorn.error.auth")
 router = APIRouter(prefix="/api/v1/auth", tags=["v1", "auth"])
+
+@router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_account(
+    credentials: LogInForm,
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    user = await crud.get_user_by_email(db, credentials.email)
+    if user is None or not verify_password(credentials.password.get_secret_value(), user.password_hash):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password.")
+    if user.role == UserRole.ADMIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admin accounts cannot be deleted through this endpoint.")
+    await crud.delete_user(db, user.id)
 
 @router.post("/signup", response_model=TokensPair, status_code=status.HTTP_201_CREATED)
 async def signup(

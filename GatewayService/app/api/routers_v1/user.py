@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.model import UserRole, Client
+from app.db.model import UserRole, Client, Partner
 from app.schemas import (
     JWTPayload,
     ClientOnboardingForm,
@@ -50,6 +50,19 @@ async def get_client_profile(
 
     return user
 
+
+@clients_router.delete("/profile", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_client_profile(
+    db: AsyncSession = Depends(get_db),
+    jwt_payload: JWTPayload = Depends(get_jwt_payload),
+) -> None:
+    user = await db.get(Client, jwt_payload.sub)
+    if user is None:
+        return
+    if user.orders:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Delete the client's orders first.")
+    await user_crud.delete(db, user)
+
 @clients_router.patch("/profile", status_code=status.HTTP_200_OK, response_model=ClientRead)
 async def patch_client_profile(
     client_update: ClientUpdate,
@@ -91,13 +104,26 @@ async def get_partner_profile(
     db: AsyncSession = Depends(get_db),
     jwt_payload: JWTPayload = Depends(get_jwt_payload)
 ) -> PartnerRead:
-    user = await user_crud.get_by_id(db, jwt_payload.sub)
+    user = await db.get(Partner, jwt_payload.sub)
     if not user:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
             "User not found."
         )
     return user
+
+
+@partners_router.delete("/profile", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_partner_profile(
+    db: AsyncSession = Depends(get_db),
+    jwt_payload: JWTPayload = Depends(get_jwt_payload),
+) -> None:
+    user = await db.get(Partner, jwt_payload.sub)
+    if user is None:
+        return
+    if user.paintings:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Delete the partner's paintings first.")
+    await user_crud.delete(db, user)
 
 
 @partners_router.patch("/profile", status_code=status.HTTP_200_OK, response_model=PartnerRead)

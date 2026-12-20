@@ -1,5 +1,7 @@
+from uuid import UUID
+
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update
 
 from app.db.model import User, RefreshToken
 from app.schemas import UserRead, UserCreate, UserUpdate
@@ -51,9 +53,11 @@ async def update_user(session: AsyncSession, user_id: str, user_update: UserUpda
     await session.flush()
     return await get_user_by_id(session, user_id)
 
-async def delete_user(session: AsyncSession, user_id: str) -> bool:
-    stmt = delete(User).where(User.id == user_id)
-    result = await session.execute(stmt)
+async def delete_user(session: AsyncSession, user_id: UUID) -> bool:
+    user = await session.get(User, user_id)
+    if user is None:
+        return False
+    await session.delete(user)
     await session.flush()
-    return result.rowcount > 0
+    return True
 

@@ -1,0 +1,6 @@
+$kind: websocket-request
+description: ""
+url: ws://localhost/api/v1/notifications/ws
+settings: {}
+messages: .resources/WebSocket.resources/messages
+order: 1000

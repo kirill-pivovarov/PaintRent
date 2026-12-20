@@ -1,0 +1,33 @@
+$kind: http-request
+name: 05 Form Order
+url: "{{base_url}}/api/v1/orders/form"
+method: POST
+order: 5000
+auth:
+  type: bearer
+  credentials:
+    token: "{{lab4_access_token}}"
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("Order successfully formed", () => pm.response.to.have.status(200));
+      pm.variables.unset("lab4_order_id");
+      pm.execution.setNextRequest(null);
+      if (pm.response.code === 200) {
+        const order = pm.response.json();
+        const expected = JSON.parse(pm.collectionVariables.get("lab4_cart_items"));
+        pm.test("Order and all items are paid immediately", () => {
+          pm.expect(order.id).to.be.a("string").and.not.empty;
+          pm.expect(order.status).to.eql("PAID");
+          pm.expect(order.items.every(item => item.status === "PAID")).to.eql(true);
+        });
+        pm.test("Order contains all configured paintings", () => {
+          pm.expect(order.items.map(item => item.painting_id).sort())
+            .to.eql(expected.map(item => item.painting_id).sort());
+        });
+        if (typeof order.id === "string" && order.id && order.status === "PAID") {
+          pm.variables.set("lab4_order_id", order.id);
+          pm.execution.setNextRequest("06 Reset Test Order");
+        }
+      }

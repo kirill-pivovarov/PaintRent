@@ -1,0 +1,23 @@
+$kind: http-request
+name: 03 Check Catalog
+url: "{{base_url}}/api/v1/paintings/"
+method: GET
+order: 3000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.execution.setNextRequest(null);
+      pm.test("Catalog loaded", () => pm.response.to.have.status(200));
+      if (pm.response.code === 200) {
+        const expected = JSON.parse(pm.collectionVariables.get("lab4_cart_items"));
+        const available = new Set(pm.response.json().map(painting => painting.id));
+        const unavailable = expected.filter(item => !available.has(item.painting_id));
+        pm.test("Configured paintings are available in the catalog", () => {
+          pm.expect(unavailable.map(item => item.painting_id)).to.eql([]);
+        });
+        if (unavailable.length === 0) {
+          const pending = JSON.parse(pm.variables.get("lab4_pending_items"));
+          pm.execution.setNextRequest(pending.length ? "04 Add Cart Item" : "05 Form Order");
+        }
+      }

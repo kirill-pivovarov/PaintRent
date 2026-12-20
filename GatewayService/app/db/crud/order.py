@@ -15,7 +15,8 @@ from app.db.model import (
     OrderItemType, 
     Painting,
     Cart,
-    CartItem
+    CartItem,
+    RentalType,
 )
 from app.db.crud.base import BaseCRUD
 
@@ -29,6 +30,8 @@ class OrderCRUD(BaseCRUD[Order]):
         stmt = (
             select(Cart)
             .where(Cart.user_id == user_id)
+            .with_for_update(of=Cart)
+            .execution_options(populate_existing=True)
             .options(
                 selectinload(Cart.items).selectinload(CartItem.painting)
             )
@@ -43,29 +46,36 @@ class OrderCRUD(BaseCRUD[Order]):
 
         total_order_price = Decimal("0.00")
         order_items_to_create = []
+        locked_paintings = await db.execute(
+            select(Painting.id, Painting.status)
+            .where(Painting.id.in_([item.painting_id for item in cart.items]))
+            .order_by(Painting.id)
+            .with_for_update()
+        )
+        painting_statuses = dict(locked_paintings.all())
 
         # 2. Проверяем доступность и рассчитываем цены для каждой картины
         for cart_item in cart.items:
             painting = cart_item.painting
 
             # Проверка: доступна ли картина?
-            if painting.status != PaintingStatus.AVAILABLE:
+            if painting_statuses.get(cart_item.painting_id) != PaintingStatus.AVAILABLE:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=f"Картина '{painting.title}' более недоступна для заказа."
                 )
 
-            # Расчет стоимости позиции
-            if cart_item.rental_type == OrderItemType.PURCHASE:
-                item_price = painting.price
+            item_price = cart_item.item_price
+            if item_price is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Невозможно рассчитать стоимость картины '{painting.title}'."
+                )
+
+            if cart_item.rental_type == RentalType.PURCHASE:
                 # Если покупка — картина будет продана насовсем
                 painting.status = PaintingStatus.SOLD
             else:
-                # Аренда: считаем дни
-                days = (cart_item.rental_end_date - cart_item.rental_begin_date).days
-                if days <= 0:
-                    days = 1
-                item_price = painting.rent_price * Decimal(days)
                 # Картина переходит в статус арендованной
                 painting.status = PaintingStatus.RENTED
 
@@ -73,10 +83,10 @@ class OrderCRUD(BaseCRUD[Order]):
 
             # Создаем объект позиции заказа со слепком данных
             order_item = OrderItem(
-                painting_id=painting.id,
-                type=cart_item.rental_type,
+                painting=painting,
+                type=OrderItemType(cart_item.rental_type.value),
                 price=item_price,
-                status=OrderStatus.CREATED,
+                status=OrderItemStatus.PAID,
                 rental_begin_date=cart_item.rental_begin_date,
                 rental_end_date=cart_item.rental_end_date,
             )
@@ -85,7 +95,7 @@ class OrderCRUD(BaseCRUD[Order]):
         # 3. Создаем сам Заказ
         new_order = Order(
             customer_id=user_id,
-            status=OrderStatus.CREATED,
+            status=OrderStatus.PAID,
             total_price=total_order_price,
             items=order_items_to_create
         )
@@ -96,7 +106,6 @@ class OrderCRUD(BaseCRUD[Order]):
 
         # 5. Фиксируем все изменения одной транзакцией
         await db.commit()
-        await db.refresh(new_order, attribute_names=["items"])
 
         return new_order
 
@@ -120,17 +129,14 @@ class OrderCRUD(BaseCRUD[Order]):
             paintings: list[Painting],
             order_type: OrderItemType = OrderItemType.RENT
     ) -> Order:
-        """
-        Создает заказ из списка картин.
-        Проверяет статус, создает Order и OrderItem, меняет статус картин на RENTED.
-        """
+        """Создаёт оплаченный заказ из списка доступных картин."""
         order = Order(
             customer_id=customer_id,
-            status=OrderStatus.CREATED,
-            total_price=Decimal("0.00")
+            status=OrderStatus.PAID,
+            total_price=Decimal("0.00"),
+            items=[],
         )
         db.add(order)
-        await db.flush()
 
         total_price = Decimal("0.00")
 
@@ -141,65 +147,22 @@ class OrderCRUD(BaseCRUD[Order]):
             price = painting.rent_price if order_type == OrderItemType.RENT else painting.price
 
             order_item = OrderItem(
-                order_id=order.id,
-                painting_id=painting.id,
+                painting=painting,
                 type=order_type,
-                status=OrderItemStatus.CREATED,
+                status=OrderItemStatus.PAID,
                 price=price
             )
-            db.add(order_item)
+            order.items.append(order_item)
             total_price += price
 
-            painting.status = PaintingStatus.RENTED
+            painting.status = (
+                PaintingStatus.RENTED if order_type == OrderItemType.RENT else PaintingStatus.SOLD
+            )
 
         order.total_price = total_price
         await db.flush()
+        return order
 
-        stmt = select(Order).where(Order.id == order.id).options(selectinload(Order.items))
-        result = await db.execute(stmt)
-        return result.scalar_one()
-
-
-    async def confirm_order_item(
-            self,
-            db: AsyncSession,
-            item_id: UUID,
-            partner_id: UUID
-    ) -> OrderItem | None:
-        """
-        Подтверждение наличия картины партнёром.
-        Если все подтвердили - заказ становится CONFIRMED.
-        """
-        stmt = (
-            select(OrderItem)
-            .where(OrderItem.id == item_id)
-            .options(
-                selectinload(OrderItem.order).selectinload(Order.items),
-                selectinload(OrderItem.painting)
-            )
-        )
-        result = await db.execute(stmt)
-        item = result.scalar_one_or_none()
-
-        if not item:
-            return None
-
-        if item.painting.partner_id != partner_id:
-            raise ValueError("You can only confirm your own paintings")
-
-        if item.order.status == OrderStatus.CANCELED:
-            raise ValueError("Cannot confirm items in canceled order")
-
-        item.status = OrderItemStatus.CONFIRMED
-        await db.flush()
-
-        all_confirmed = all(i.status == OrderItemStatus.CONFIRMED for i in item.order.items)
-
-        if all_confirmed:
-            item.order.status = OrderStatus.CONFIRMED
-            await db.flush()
-
-        return item
 
     async def update_status(self, db: AsyncSession, order_id: UUID, new_status: OrderStatus):
         """Меняет статус заказа. При отмене — возвращает картины в продажу."""

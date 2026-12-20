@@ -1,33 +1,57 @@
 import logging
+from asyncio import timeout
 
+from aio_pika import DeliveryMode, Message
+from aio_pika.abc import AbstractExchange
+from aio_pika.exceptions import AMQPException, ChannelInvalidStateError
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 from uuid import UUID
 from typing import List
 
-from app.api.deps import get_jwt_payload, require_role
+from app.api.deps import require_role, get_current_user
 from app.db.deps import get_db
 from app.db.crud.order import OrderCRUD
-from app.db.model import User, UserRole, Order, Painting, PaintingStatus, OrderItemType, OrderStatus, OrderItemStatus
-from app.schemas.order import OrderCreate, OrderRead
+from app.db.model import Order, User, UserRole, OrderStatus, OrderItemStatus
+from app.rabbit_mq.deps import get_rabbitmq_exchange
+from app.schemas.order import OrderRead, form_message
 from app.schemas import JWTPayload
+from app.settings import get_settings
 
 logger = logging.getLogger("uvicorn.error.gateway")
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
 order_crud = OrderCRUD()
 
-@router.post("/form", response_model=OrderRead, status_code=status.HTTP_200_OK)
+@router.post(
+    "/form",
+    response_model=OrderRead,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_role(UserRole.CLIENT))],
+)
 async def form_order(
     db: AsyncSession = Depends(get_db),
-    jwt_payload: JWTPayload = Depends(require_role(UserRole.CLIENT))
-) -> OrderRead:
-    order = await order_crud.create_order_from_cart(db, user_id=jwt_payload.sub)
-    logger.info("Order created (order_id=%s, items=%d)", order.id, len(order.items))
+    exchange: AbstractExchange = Depends(get_rabbitmq_exchange),
+    current_user: User = Depends(get_current_user)
+) -> Order:
+    order = await order_crud.create_order_from_cart(db, user_id=current_user.id)
+    event = form_message(order, customer_full_name=f"{current_user.name} {current_user.surname}")
+    try:
+        async with timeout(5):
+            await exchange.publish(
+                Message(
+                    body=event.model_dump_json().encode("utf-8"),
+                    content_type="application/json",
+                    delivery_mode=DeliveryMode.PERSISTENT,
+                    message_id=str(order.id),
+                ),
+                routing_key="order.paid",
+            )
+    except (AMQPException, ChannelInvalidStateError, OSError, TimeoutError):
+        logger.exception("Could not publish order.paid (order_id=%s)", order.id)
+    else:
+        logger.info("Order notification published (order_id=%s)", order.id)
     return order
-    
 
 @router.get("/my", response_model=List[OrderRead])
 async def get_my_orders(
@@ -38,67 +62,62 @@ async def get_my_orders(
     return await order_crud.get_by_customer(db, jwt_payload.sub)
 
 
-@router.patch("/items/{item_id}/confirm", status_code=status.HTTP_200_OK)
-async def confirm_item(
-    item_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    jwt_payload: JWTPayload = Depends(require_role(UserRole.PARTNER))
-):
-    """Партнёр подтверждает наличие картины в заказе."""
-    crud = OrderCRUD()
-    try:
-        item = await crud.confirm_order_item(db, item_id, jwt_payload.sub)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    if not item:
-        raise HTTPException(status_code=404, detail="Order item not found")
-
-    return {"message": "Item confirmed successfully", "item_id": item.id}
-
-
-@router.patch("/{order_id}/pay", response_model=OrderRead)
-async def pay_order(
-        order_id: UUID,
-        db: AsyncSession = Depends(get_db),
-        jwt_payload: JWTPayload = Depends(require_role(UserRole.CLIENT))
-):
-    """Оплата заказа. Доступна только если все позиции подтверждены."""
-    crud = OrderCRUD()
-    order = await crud.get_by_id(db, order_id)
-
-    if not order or order.customer_id != jwt_payload.sub:
-        raise HTTPException(404, "Order not found")
-
-    if order.status != OrderStatus.CONFIRMED:
-        raise HTTPException(
-            status_code=400,
-            detail="Cannot pay for order. Some items are not confirmed yet."
-        )
-
-    updated_order = await crud.update_status(db, order_id, OrderStatus.PAID)
-    for item in updated_order.items:
-        item.status = OrderItemStatus.PAID
-    db.flush()
-    return updated_order
-
-
 @router.patch("/{order_id}/cancel", response_model=OrderRead)
 async def cancel_order(
         order_id: UUID,
         db: AsyncSession = Depends(get_db),
-        jwt_payload: JWTPayload = Depends(require_role(UserRole.CLIENT, UserRole.ADMIN))  # Может быть и клиент, и админ
+        jwt_payload: JWTPayload = Depends(require_role(UserRole.CLIENT, UserRole.ADMIN))
 ):
     """Отмена заказа (клиентом или админом). Картины возвращаются в каталог."""
     crud = OrderCRUD()
-    order = await crud.get_by_id(db, order_id)
+    order = await db.get(Order, order_id, with_for_update=True)
 
-    if not order:
+    if not order or (jwt_payload.role == UserRole.CLIENT and order.customer_id != jwt_payload.sub):
         raise HTTPException(404, "Order not found")
 
 
     if order.status == OrderStatus.PAID:
         raise HTTPException(400, "Cannot cancel already paid order")
 
+    if order.status == OrderStatus.CANCELED:
+        return order
+
     updated_order = await crud.update_status(db, order_id, OrderStatus.CANCELED)
     return updated_order
+
+
+@router.delete("/{order_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_order(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    jwt_payload: JWTPayload = Depends(require_role(UserRole.CLIENT, UserRole.ADMIN)),
+) -> None:
+    order = await order_crud.get_by_id(db, order_id)
+    if order is None or (jwt_payload.role == UserRole.CLIENT and order.customer_id != jwt_payload.sub):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
+    if order.status != OrderStatus.CANCELED:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Cancel the order before deleting it.")
+    await order_crud.delete(db, order)
+
+
+@router.post("/{order_id}/test-reset", response_model=OrderRead)
+async def reset_test_order(
+    order_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    jwt_payload: JWTPayload = Depends(require_role(UserRole.CLIENT)),
+) -> Order:
+    """Отменяет свежий тестовый заказ и возвращает его картины в каталог."""
+    # if not get_settings().enable_test_order_reset:
+    #     raise HTTPException(status.HTTP_404_NOT_FOUND, "Test reset is disabled.")
+
+    order = await db.get(Order, order_id, with_for_update=True)
+    if order is None or order.customer_id != jwt_payload.sub:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
+    if order.status == OrderStatus.CANCELED:
+        return order
+    if order.status not in (OrderStatus.CREATED, OrderStatus.PAID) or any(
+        item.status.value != order.status.value for item in order.items
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a newly formed order can be reset.")
+
+    return await order_crud.update_status(db, order_id, OrderStatus.CANCELED)

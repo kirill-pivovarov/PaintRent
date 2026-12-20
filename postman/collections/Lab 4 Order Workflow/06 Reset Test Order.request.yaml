@@ -1,0 +1,31 @@
+$kind: http-request
+name: 06 Reset Test Order
+url: "{{base_url}}/api/v1/orders/{{lab4_order_id}}/test-reset"
+method: POST
+order: 6000
+auth:
+  type: bearer
+  credentials:
+    token: "{{lab4_access_token}}"
+scripts:
+  - type: beforeRequest
+    language: text/javascript
+    code: |-
+      if (!pm.variables.get("lab4_order_id")) {
+        pm.execution.skipRequest();
+      }
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("Test order reset", () => pm.response.to.have.status(200));
+      if (pm.response.code === 200) {
+        const order = pm.response.json();
+        pm.test("The test order and its items are canceled", () => {
+          pm.expect(order.id).to.eql(pm.variables.get("lab4_order_id"));
+          pm.expect(order.status).to.eql("CANCELED");
+          pm.expect(order.items.every(item => item.status === "CANCELED")).to.eql(true);
+        });
+      }
+      pm.variables.unset("lab4_order_id");
+      pm.variables.unset("lab4_access_token");
+      pm.execution.setNextRequest(null);

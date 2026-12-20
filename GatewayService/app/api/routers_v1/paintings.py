@@ -3,6 +3,7 @@ from typing import List
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 import grpc
 
@@ -12,7 +13,7 @@ from app.api.deps import require_role
 from app.db.deps import get_db
 from app.db.crud import painting_crud
 from app.db.crud.painting import painting_list
-from app.db.model import Painting, UserRole, User
+from app.db.model import OrderItem, Painting, UserRole, User
 from app.schemas import JWTPayload
 from app.schemas.painting import PaintingRead, PaintingCreate, PaintingUpdate
 from app.settings import get_settings
@@ -39,7 +40,7 @@ def require_owner_or_admin(
 ) -> Painting:
     """Проверяет, что текущий пользователь — владелец картины или ADMIN.
     Возвращает уже загруженную картину."""
-    if jwt_payload.role != UserRole.PARTNER and painting.partner_id != jwt_payload:
+    if jwt_payload.role != UserRole.ADMIN and painting.partner_id != jwt_payload.sub:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not your painting")
     return painting
 
@@ -132,10 +133,11 @@ async def update_painting(
 # Удалить картину
 @router.delete("/{painting_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_painting(
-    painting: Painting = Depends(get_painting_or_404),
-    jwt_payload: JWTPayload = Depends(require_role(UserRole.PARTNER, UserRole.ADMIN)),
+    painting: Painting = Depends(require_owner_or_admin),
     db: AsyncSession = Depends(get_db)
 ):
     """Удалить картину (только владелец или ADMIN)."""
+    if await db.scalar(select(exists().where(OrderItem.painting_id == painting.id))):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Painting is referenced by an order.")
     await painting_crud.delete(db, painting)
     return None

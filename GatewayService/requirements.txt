@@ -30,3 +30,6 @@ protobuf>=7.35.1
 
 # Redis
 redis>=5
+
+# RabbitMQ
+aio-pika>=1.0.0

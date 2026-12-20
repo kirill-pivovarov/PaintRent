@@ -1,0 +1,28 @@
+$kind: http-request
+name: 01 Login Client
+url: "{{base_url}}/api/v1/auth/login"
+method: POST
+order: 1000
+body:
+  type: json
+  content: |-
+    {"email":"{{lab4_client_email}}","password":"{{lab4_client_password}}"}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.variables.unset("lab4_access_token");
+      pm.test("Client logged in", () => pm.response.to.have.status(200));
+
+      if (pm.response.code === 200) {
+        const { access_token } = pm.response.json();
+        pm.test("Login returned an access token", () => {
+          pm.expect(access_token).to.be.a("string").and.not.empty;
+        });
+        if (access_token) {
+          pm.variables.set("lab4_access_token", access_token);
+        }
+        pm.execution.setNextRequest(access_token ? "02 Check Cart" : null);
+      } else {
+        pm.execution.setNextRequest(null);
+      }

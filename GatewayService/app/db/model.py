@@ -34,6 +34,7 @@ class PaintingStatus(str, Enum):
 
 
 class OrderStatus(str, Enum):
+    # Старые заказы с этими статусами остаются доступны в истории.
     CREATED = "CREATED"
     CONFIRMED = "CONFIRMED"
     PAID = "PAID"
@@ -158,7 +159,7 @@ class Order(UUIDMixin, TimestampMixin, Base):
 
     status: Mapped[OrderStatus] = mapped_column(
         SQLEnum(OrderStatus, name="order_st"),
-        default=OrderStatus.CREATED, 
+        default=OrderStatus.PAID,
         nullable=False
     )
 
@@ -189,7 +190,7 @@ class OrderItem(UUIDMixin, Base):
 
     status: Mapped[OrderItemStatus] = mapped_column(
         SQLEnum(OrderItemStatus, name="order_item_status_enum"),
-        default=OrderItemStatus.CREATED
+        default=OrderItemStatus.PAID
     )
 
     type: Mapped[OrderItemType] = mapped_column(
@@ -224,6 +225,15 @@ class Cart(UUIDMixin, TimestampMixin, Base):
         lazy="selectin"
     )
 
+    @property
+    def total_items_count(self) -> int:
+        return len(self.items)
+
+    @property
+    def total_price(self) -> Decimal:
+        prices = (item.item_price for item in self.items)
+        return sum((price for price in prices if price is not None), Decimal("0.00"))
+
 
 class CartItem(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "cart_items"
@@ -251,3 +261,14 @@ class CartItem(UUIDMixin, TimestampMixin, Base):
     # --- Relationships ---
     cart: Mapped["Cart"] = relationship(back_populates="items", lazy="joined")
     painting: Mapped["Painting"] = relationship(back_populates="cart_items", lazy="joined")
+
+    @property
+    def item_price(self) -> Decimal | None:
+        if self.painting is None:
+            return None
+        if self.rental_type == RentalType.PURCHASE:
+            return self.painting.price
+        if self.painting.rent_price is None or self.rental_begin_date is None or self.rental_end_date is None:
+            return None
+        days = max(1, (self.rental_end_date - self.rental_begin_date).days)
+        return self.painting.rent_price * days

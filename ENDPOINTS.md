@@ -12,6 +12,7 @@
 | POST | `/api/v1/auth/signup/{temp_link}` | Регистрирует администратора по одноразовому токену из приглашения. Возвращает пару токенов. |
 | POST | `/api/v1/auth/login` | Проверяет email и пароль, возвращает access- и refresh-токены. |
 | POST | `/api/v1/auth/refresh` | Принимает refresh-токен и выдаёт новую пару токенов. |
+| DELETE | `/api/v1/auth/account` | Удаляет аккаунт клиента или партнёра и его refresh-токены по email и паролю. При удалении всех данных сначала удали профиль в Gateway. |
 | POST | `/api/v1/invite/admin` | Создаёт ссылку для регистрации администратора. Доступ `ADMIN`, срок действия 24 часа. |
 
 ## Профили
@@ -21,9 +22,11 @@
 | POST | `/api/v1/clients/profile` | CLIENT | Создаёт профиль текущего клиента после регистрации. |
 | GET | `/api/v1/clients/profile` | CLIENT | Возвращает профиль текущего клиента. |
 | PATCH | `/api/v1/clients/profile` | CLIENT | Обновляет поля профиля текущего клиента. |
+| DELETE | `/api/v1/clients/profile` | CLIENT | Удаляет свой профиль и корзину после удаления заказов. |
 | POST | `/api/v1/partners/profile` | PARTNER | Создаёт профиль текущего партнёра после регистрации. |
 | GET | `/api/v1/partners/profile` | PARTNER | Возвращает профиль текущего партнёра. |
 | PATCH | `/api/v1/partners/profile` | PARTNER | Обновляет поля профиля текущего партнёра. |
+| DELETE | `/api/v1/partners/profile` | PARTNER | Удаляет свой профиль после удаления картин. |
 
 ## Картины и изображения
 
@@ -35,7 +38,7 @@
 | GET | `/api/v1/paintings/{painting_id}` | Без токена | Возвращает карточку картины по ID. |
 | POST | `/api/v1/paintings/` | PARTNER, ADMIN | Добавляет картину в каталог. |
 | PATCH | `/api/v1/paintings/{painting_id}` | PARTNER, ADMIN | Обновляет данные картины. |
-| DELETE | `/api/v1/paintings/{painting_id}` | PARTNER, ADMIN | Удаляет картину из каталога. |
+| DELETE | `/api/v1/paintings/{painting_id}` | Владелец, ADMIN | Удаляет картину, если на неё нет ссылок из заказов. |
 | POST | `/api/v1/media/upload` | PARTNER, ADMIN | Принимает изображение в поле `file` формы `multipart/form-data` и возвращает URL. |
 | GET | `/static/paintings/{filename}` | Без токена | Отдаёт загруженное изображение через Nginx. |
 
@@ -56,11 +59,21 @@
 
 | Метод | Путь | Роль | Краткое описание |
 |---|---|---|---|
-| POST | `/api/v1/orders/form` | CLIENT | Формирует заказ из корзины текущего клиента. |
+| POST | `/api/v1/orders/form` | CLIENT | Формирует заказ из корзины. Заказ и его позиции сразу получают статус `PAID`, партнёрам отправляется уведомление. |
 | GET | `/api/v1/orders/my` | CLIENT | Возвращает заказы текущего клиента. |
-| PATCH | `/api/v1/orders/items/{item_id}/confirm` | PARTNER | Подтверждает наличие картины по ID позиции заказа. |
-| PATCH | `/api/v1/orders/{order_id}/pay` | CLIENT | Переводит свой подтверждённый заказ в статус `PAID`. |
-| PATCH | `/api/v1/orders/{order_id}/cancel` | CLIENT, ADMIN | Переводит неоплаченный заказ в статус `CANCELED`. |
+| PATCH | `/api/v1/orders/{order_id}/cancel` | CLIENT, ADMIN | Переводит старый неоплаченный заказ в статус `CANCELED`. |
+| DELETE | `/api/v1/orders/{order_id}` | Владелец, ADMIN | Удаляет отменённый заказ вместе с его позициями. |
+| POST | `/api/v1/orders/{order_id}/test-reset` | Владелец (CLIENT) | Сбрасывает заказ и возвращает картины в каталог при `ENABLE_TEST_ORDER_RESET=true`. Эта настройка нужна для повторного прогона коллекции Lab 4 и по умолчанию выключена. |
+
+## Уведомления партнёров
+
+Подключитесь к `/api/v1/notifications/ws` по WebSocket и отправьте первым сообщением JSON с действующим access token партнёра.
+
+```json
+{"token":"<access_token>"}
+```
+
+Сервис отправляет `order.paid` партнёрам, которые подключены на момент обработки события. Уведомление содержит `type`, `order_id`, `customer_id`, `customer_full_name` и `painting_ids` с картинами текущего партнёра. При переподключении партнёр получает новые уведомления с момента подписки. Когда срок действия токена истекает, сервер закрывает соединение с кодом `1008`.
 
 ## Документация и служебные маршруты
 

@@ -16,6 +16,8 @@ class Settings(BaseSettings):
 
     rec_service_url: str = "localhost:8002"
     redis_url: str
+    rabbitmq_url: str
+    enable_test_order_reset: bool = True
 
     refresh_token_ttl: timedelta = timedelta(days=30)
     access_token_ttl: timedelta = timedelta(minutes=15)

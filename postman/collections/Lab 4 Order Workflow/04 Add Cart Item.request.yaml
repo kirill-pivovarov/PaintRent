@@ -1,0 +1,51 @@
+$kind: http-request
+name: 04 Add Cart Item
+url: "{{base_url}}/api/v1/cart/items"
+method: POST
+order: 4000
+auth:
+  type: bearer
+  credentials:
+    token: "{{lab4_access_token}}"
+body:
+  type: json
+  content: "{{lab4_cart_item_body}}"
+scripts:
+  - type: beforeRequest
+    language: text/javascript
+    code: |-
+      const pending = JSON.parse(pm.variables.get("lab4_pending_items") || "[]");
+      if (!pending.length) {
+        pm.execution.skipRequest();
+      } else {
+        const item = pending[0];
+        if (item.rental_type === "RENT") {
+          const start = new Date();
+          start.setUTCDate(start.getUTCDate() + 7);
+          const end = new Date(start);
+          end.setUTCDate(end.getUTCDate() + 4);
+          item.rental_begin_date = start.toISOString().slice(0, 10);
+          item.rental_end_date = end.toISOString().slice(0, 10);
+        }
+        pm.variables.set("lab4_cart_item_body", JSON.stringify(item));
+      }
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("Painting added to cart", () => pm.response.to.have.status(201));
+      if (pm.response.code === 201) {
+        const pending = JSON.parse(pm.variables.get("lab4_pending_items"));
+        const item = pm.response.json();
+        const matches = item.painting_id === pending[0].painting_id &&
+          item.rental_type === pending[0].rental_type;
+        pm.test("Added the requested painting", () => pm.expect(matches).to.eql(true));
+        if (matches) {
+          pending.shift();
+          pm.variables.set("lab4_pending_items", JSON.stringify(pending));
+          pm.execution.setNextRequest(pending.length ? "04 Add Cart Item" : "05 Form Order");
+        } else {
+          pm.execution.setNextRequest(null);
+        }
+      } else {
+        pm.execution.setNextRequest(null);
+      }
