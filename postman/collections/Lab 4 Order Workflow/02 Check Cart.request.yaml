@@ -1,0 +1,41 @@
+$kind: http-request
+name: 02 Check Cart
+url: "{{base_url}}/api/v1/cart/"
+method: GET
+order: 2000
+auth:
+  type: bearer
+  credentials:
+    token: "{{lab4_access_token}}"
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.execution.setNextRequest(null);
+      pm.test("Cart loaded", () => pm.response.to.have.status(200));
+
+      if (pm.response.code === 200) {
+        const expected = JSON.parse(pm.collectionVariables.get("lab4_cart_items"));
+        const cart = pm.response.json().items;
+        const expectedTypes = new Map(expected.map(item => [item.painting_id, item.rental_type]));
+        const valid = expected.length > 0 && expectedTypes.size === expected.length &&
+          expected.every(item => item.painting_id && ["RENT", "PURCHASE"].includes(item.rental_type));
+        const unexpected = cart.filter(item =>
+          !expectedTypes.has(item.painting_id) || expectedTypes.get(item.painting_id) !== item.rental_type
+        );
+        pm.test("Configured painting IDs and operation types are valid", () => {
+          pm.expect(valid).to.eql(true);
+        });
+        pm.test("Cart contains only items for this test", () => {
+          const describe = ({ painting_id, rental_type }) => `${painting_id} (${rental_type})`;
+          const message = `Expected from lab4_cart_items: ${expected.map(describe).join(", ")}`;
+          pm.expect(unexpected.map(describe), message).to.eql([]);
+        });
+
+        if (valid && unexpected.length === 0) {
+          const currentIds = new Set(cart.map(item => item.painting_id));
+          const pending = expected.filter(item => !currentIds.has(item.painting_id));
+          pm.variables.set("lab4_pending_items", JSON.stringify(pending));
+          pm.execution.setNextRequest("03 Check Catalog");
+        }
+      }

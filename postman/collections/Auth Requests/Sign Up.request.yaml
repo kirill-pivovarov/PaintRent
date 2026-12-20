@@ -1,0 +1,31 @@
+$kind: http-request
+url: http://localhost:8001/api/v1/auth/signup
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \    \"email\": \"client@gmail.com\",\r
+
+    \    \"password\": \"1111\",\r
+
+    \    \"role\": \"CLIENT\"\r
+
+    }"
+  $type: |-
+    {
+        "type": "object",
+        "properties": {
+            "email": {
+                "type": "string",
+                "format": "email"
+            },
+            "password": {
+                "type": "string"
+            },
+            "role": {
+                "type": "string"
+            }
+        }
+    }
+order: 1000

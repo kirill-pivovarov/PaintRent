@@ -1,0 +1,4 @@
+$kind: websocket-message
+content: "{\"token\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5ZGYwNWY4Ni00YmFkLTRmMmEtYmYwZS1hMzcyN2Y5NjQzN2QiLCJyb2xlIjoiUEFSVE5FUiIsImV4cCI6MTc5Njk1NjkwNn0.0QoU_EsVKoZxnv-H-WTub0zq3zGtwZpAFSgVxjEWiW0\"}\r\n"
+contentType: json
+order: 1000

@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package rec_service;
+
+message RecommendationRequest {
+    repeated string painting_ids = 1;
+    int32 count = 2;
+}
+
+message RecommendationResponse {
+  repeated string painting_ids = 1;
+}
+
+service RecommendationService {
+    rpc GetRecommendation (RecommendationRequest) returns (RecommendationResponse);
+}
+
+

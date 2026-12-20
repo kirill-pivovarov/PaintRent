@@ -1,0 +1,11 @@
+$kind: http-request
+url: http://localhost:80/api/v1/auth/refresh
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \    \"refresh_token\": \"mlWx3qMq_x9rrD_jtOddQcglBlNyBJyafWi43LrpGkuYYEJRWuXYxFOp90NPazztvfaQ19EcGgxUL_U9dmsV3Q\"\r
+
+    }"
+order: 3000

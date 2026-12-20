@@ -1,0 +1,35 @@
+# Database & ORM
+sqlalchemy[asyncio]>=2.0.28
+asyncpg>=0.29.0
+greenlet>=3.0.3
+alembic
+
+# Security & Password Hashing
+pwdlib[bcrypt]>=0.2.0
+pwdlib[argon2]
+
+passlib[bcrypt]
+python-jose[cryptography]
+
+# FastAPI
+fastapi
+uvicorn
+pydantic-settings
+pydantic
+pydantic-extra-types>=2.0.0
+phonenumbers>=8.0.0
+pydantic[email]
+python-multipart
+
+aiofiles
+
+# gRPC
+grpcio>=1.85.4
+grpcio-tools>=1.85.4
+protobuf>=7.35.1
+
+# Redis
+redis>=5
+
+# RabbitMQ
+aio-pika>=1.0.0

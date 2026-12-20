@@ -1,0 +1,19 @@
+$kind: http-request
+url: http://localhost:8000/api/v1/clients/profile
+method: POST
+body:
+  type: json
+  content: "{\r
+
+    \    \"name\": \"Client\",\r
+
+    \    \"surname\": \"Clientov\",\r
+
+    \    \"phone\": \"+79002009088\"\r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: "{{json_web_token_0zid}}"
+order: 1000

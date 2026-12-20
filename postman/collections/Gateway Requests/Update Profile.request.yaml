@@ -1,0 +1,15 @@
+$kind: http-request
+url: http://localhost:8000/api/v1/partners/profile
+method: PATCH
+body:
+  type: json
+  content: "{\r
+
+    \    \"company_name\": \"Gallery\" \r
+
+    }"
+auth:
+  type: bearer
+  credentials:
+    token: "{{json_web_token_0doh}}"
+order: 3000

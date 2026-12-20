@@ -1,0 +1,8 @@
+$kind: http-request
+url: http://localhost:8000/api/v1/invite/admin
+method: POST
+auth:
+  type: bearer
+  credentials:
+    token: "{{admin_access_token}}"
+order: 7000

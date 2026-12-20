@@ -1,0 +1,12 @@
+$kind: collection
+description: |
+  Start the test environment with ENABLE_TEST_ORDER_RESET=true. In Local View, set lab4_client_password and run the collection. lab4_cart_items lists the test paintings from the two seeded partners. Existing matching cart items are reused. The workflow stops if the cart contains other paintings or an API request fails. The final request cancels the paid test order and makes its paintings available for the next run.
+variables:
+  base_url: http://localhost
+  lab4_client_email: maria@mail.com
+  lab4_client_password: ""
+  lab4_cart_items: |-
+    [
+      {"painting_id":"d01e5be1-2f85-412c-a0a5-3cd4933ec1e4","rental_type":"PURCHASE"},
+      {"painting_id":"29d10fbd-b776-4a30-ade3-31e12a5b74fa","rental_type":"PURCHASE"}
+    ]
